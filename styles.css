@@ -213,6 +213,10 @@ body.sheet-open { overflow: hidden; }
 .feelings { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 26px; }
 .feel-chip { display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; border-radius: 99px; font-size: 15px; font-weight: 600; background: #fff; box-shadow: inset 0 0 0 1.5px var(--line); transition: background .15s, color .15s; }
 .feel-chip[aria-pressed="true"] { background: var(--ink); color: #fdf3e6; box-shadow: none; }
+.feel-own { position: relative; display: inline-flex; }
+.feel-own .feel-chip { padding-right: 38px; }
+.feel-x { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border-radius: 50%; font-size: 18px; line-height: 1; color: var(--ink-soft); display: grid; place-items: center; }
+.feel-chip[aria-pressed="true"] + .feel-x { color: #fdf3e6; opacity: .8; }
 .feel-chip.add { background: transparent; box-shadow: none; border: 1.5px dashed #d5c7b4; color: var(--ink-soft); padding: 8.5px 15px; }
 .feel-input { width: 150px; padding: 9px 16px; border-radius: 99px; border: 1.5px solid var(--teal); background: #fff; font: 600 16px var(--sans); color: var(--ink); }
 .feel-input:focus-visible { outline: none; }
