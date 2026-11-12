@@ -8,8 +8,10 @@
 // Requires the secret GEMINI_API_KEY (optional: GEMINI_FAST_MODELS, GEMINI_HEAVY_MODELS).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
+// Set the secret ALLOWED_ORIGIN (e.g. https://your-site.netlify.app) to only accept calls from your site.
 const cors = {
-  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Origin": Deno.env.get("ALLOWED_ORIGIN") || "*",
+  "Vary": "Origin",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
@@ -28,6 +30,11 @@ const TIERS = {
     "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
   ]),
 };
+
+// Errors whose message is safe and useful to show the user. Anything else is logged and replaced with a generic message.
+class PublicError extends Error {
+  constructor(message: string, public status = 500) { super(message); }
+}
 
 async function askGemini(tier: keyof typeof TIERS, system: string, user: string, maxTokens: number) {
   const key = Deno.env.get("GEMINI_API_KEY");
@@ -57,7 +64,7 @@ async function askGemini(tier: keyof typeof TIERS, system: string, user: string,
     if (start < 0 || end < 0) { console.error(`Gemini ${model} returned no JSON`); continue; }
     try { return JSON.parse(text.slice(start, end + 1)); } catch { console.error(`Gemini ${model} returned bad JSON`); }
   }
-  throw new Error(lastStatus === 429 ? "AI is rate limited right now, try again shortly" : "AI is unavailable right now");
+  throw new PublicError(lastStatus === 429 ? "AI is rate limited right now, try again shortly" : "AI is unavailable right now", 503);
 }
 
 const list = (v: unknown, max: number) =>
@@ -81,15 +88,25 @@ Deno.serve(async (req) => {
   const { data: { user }, error: userErr } = await supabase.auth.getUser();
   if (userErr || !user) return json({ error: "Not signed in" }, 401);
 
+  // Per-user quota (see consume_ai_quota in the database). Call it right before the AI request.
+  const spend = async (kind: "feelings" | "dream" | "insights") => {
+    const { data: ok, error } = await supabase.rpc("consume_ai_quota", { kind });
+    if (error) throw error;
+    if (ok !== true) throw new PublicError("You've reached the AI limit for now. Try again a bit later.", 429);
+  };
+
   try {
-    const { data: profile } = await supabase.from("profiles").select("ai_enabled").eq("id", user.id).maybeSingle();
-    if (profile && profile.ai_enabled === false) return json({ error: "AI reflections are turned off" }, 403);
+    // AI runs only for users who have it switched on; a missing profile counts as off.
+    const { data: profile, error: profileErr } = await supabase.from("profiles").select("ai_enabled").eq("id", user.id).maybeSingle();
+    if (profileErr) throw profileErr;
+    if (profile?.ai_enabled !== true) return json({ error: "AI reflections are turned off" }, 403);
 
     const body = await req.json().catch(() => ({}));
 
     if (body.mode === "feelings") {
       const text = typeof body.text === "string" ? body.text.slice(0, 8000).trim() : "";
       if (!text) return json({ feelings: [] });
+      await spend("feelings");
       const options = list(body.options, 60);
       const tone = Number.isFinite(body.tone) ? Math.max(0, Math.min(100, Math.round(body.tone))) : null;
       const out = await askGemini(
@@ -109,6 +126,7 @@ Deno.serve(async (req) => {
         .order("dream_date", { ascending: false }).limit(40);
       if (error) throw error;
       if (!dreams || dreams.length < 3) return json({ error: "Log at least three dreams first" }, 400);
+      await spend("insights");
 
       const corpus = dreams.map((d) =>
         `[${d.dream_date}] ${d.title ?? "Untitled"}${d.lucid ? " (lucid)" : ""}${d.tone != null ? ` | felt ${d.tone}/100 (0 nightmare, 100 beautiful)` : ""}` +
@@ -137,6 +155,7 @@ Deno.serve(async (req) => {
     const { data: dream, error } = await supabase.from("dreams").select("*").eq("id", body.dream_id).maybeSingle();
     if (error) throw error;
     if (!dream) return json({ error: "Dream not found" }, 404);
+    await spend("dream");
 
     const woke = (dream.feelings ?? []).length ? dream.feelings.join(", ") : dream.mood;
     const out = await askGemini(
@@ -159,7 +178,8 @@ Deno.serve(async (req) => {
     if (upErr) throw upErr;
     return json({ dream: updated });
   } catch (e) {
+    if (e instanceof PublicError) return json({ error: e.message }, e.status);
     console.error(e);
-    return json({ error: e instanceof Error ? e.message : "Something went wrong" }, 500);
+    return json({ error: "Something went wrong" }, 500);
   }
 });
