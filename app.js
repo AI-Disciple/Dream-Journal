@@ -437,7 +437,11 @@
         return `<div class="woke">
           <h2>How did you wake up feeling?</h2>
           <p class="woke-note">${suggesting ? `<span class="pulse"></span>Reading what you wrote…` : suggested.size ? `<span class="spark">✦</span> A few are picked from your words. Change anything.` : "Choose any that fit."}</p>
-          <div class="feelings">${opts.map((f) => `<button class="feel-chip ${suggested.has(f) ? "sugg" : ""}" data-feel="${esc(f)}" aria-pressed="${d.feelings.includes(f)}">${suggested.has(f) ? `<span class="spark" aria-hidden="true">✦</span>` : ""}${esc(f)}</button>`).join("")}
+          <div class="feelings">${opts.map((f) => {
+            const chip = `<button class="feel-chip ${suggested.has(f) ? "sugg" : ""}" data-feel="${esc(f)}" aria-pressed="${d.feelings.includes(f)}">${suggested.has(f) ? `<span class="spark" aria-hidden="true">✦</span>` : ""}${esc(f)}</button>`;
+            const own = !FEELINGS.includes(f) && (state.profile.custom_feelings || []).includes(f);
+            return own ? `<span class="feel-own">${chip}<button class="feel-x" data-del-feel="${esc(f)}" aria-label="Remove ${esc(f)}">×</button></span>` : chip;
+          }).join("")}
             ${adding ? `<input class="feel-input" maxlength="24" placeholder="your word" aria-label="Add your own feeling" enterkeyhint="done">` : `<button class="feel-chip add" data-add-feel>+ your own</button>`}
           </div>
           <button class="btn" data-save>${existing ? "Save changes" : "Keep this dream"}</button>
@@ -539,6 +543,14 @@
       if (t.closest("[data-next]")) return go(step + 1);
       const g = t.closest("[data-goto]"); if (g) return go(Number(g.dataset.goto));
       const lu = t.closest("[data-lucid]"); if (lu) { d.lucid = !d.lucid; lu.setAttribute("aria-checked", d.lucid); return; }
+      const del = t.closest("[data-del-feel]");
+      if (del) {
+        const f = del.dataset.delFeel;
+        d.feelings = d.feelings.filter((x) => x !== f);
+        suggested.delete(f);
+        store.saveProfile({ custom_feelings: (state.profile.custom_feelings || []).filter((x) => x !== f) }).catch(() => toast("Couldn’t remove that word"));
+        return paint();
+      }
       const fe = t.closest("[data-feel]");
       if (fe) { const f = fe.dataset.feel; d.feelings = d.feelings.includes(f) ? d.feelings.filter((x) => x !== f) : [...d.feelings, f]; feelTouched = true; fe.setAttribute("aria-pressed", d.feelings.includes(f)); return; }
       if (t.closest("[data-add-feel]")) { adding = true; return paint(); }
