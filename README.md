@@ -18,7 +18,7 @@ With `config.js` left empty the app runs without an account and stores dreams on
 1. Create a Supabase project.
 2. Apply the schema: run the files in `supabase/migrations/` in order in the SQL editor, or `supabase db push`.
 3. Deploy the function: `supabase functions deploy analyze-dream`
-4. Add your key (the only AI step): `supabase secrets set ANTHROPIC_API_KEY=sk-ant-...`
+4. Add your key (the only AI step): `supabase secrets set GEMINI_API_KEY=AIza...` (create one at https://aistudio.google.com/apikey). Models are tiered with automatic fallback when a rate limit is hit: fast jobs use Flash Lite, Insights use Flash; override with the `GEMINI_FAST_MODELS` / `GEMINI_HEAVY_MODELS` secrets.
 5. Put the project URL and anon key in `config.js`.
 
 ## Security model
@@ -26,4 +26,4 @@ With `config.js` left empty the app runs without an account and stores dreams on
 - Every table has row level security enabled and forced; policies allow access only where `auth.uid()` matches the row owner.
 - The `anon` role has no table privileges at all.
 - The edge function talks to the database with the caller's own JWT, so it is bound by the same rules. It never uses the service role key.
-- The Anthropic key lives only in Supabase function secrets, never in the browser.
+- The Gemini key lives only in Supabase function secrets, never in the browser.
