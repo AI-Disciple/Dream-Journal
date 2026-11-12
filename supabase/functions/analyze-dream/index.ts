@@ -1,6 +1,7 @@
 // Edge function: quiet AI helper for the dream journal.
 //   POST { dream_id }          -> tags one dream with themes, symbols, emotions and a short reflection
 //   POST { mode: "insights" }  -> looks across recent dreams for threads and recurring themes
+//   POST { mode: "feelings", text, tone, options } -> suggests how the dreamer woke, before the dream is saved
 //
 // All database access uses the caller's own JWT, so row level security applies:
 // the function can only ever read or write the signed-in user's rows.
@@ -60,15 +61,31 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
 
+    if (body.mode === "feelings") {
+      const text = typeof body.text === "string" ? body.text.slice(0, 8000).trim() : "";
+      if (!text) return json({ feelings: [] });
+      const options = list(body.options, 60);
+      const tone = Number.isFinite(body.tone) ? Math.max(0, Math.min(100, Math.round(body.tone))) : null;
+      const out = await askClaude(
+        TONE,
+        `A dream I just wrote down${tone != null ? ` (on a scale from 0 = nightmare to 100 = beautiful, it felt like ${tone})` : ""}:\n\n${text}\n\n` +
+        `Which feelings did I most likely wake up with? Choose 1-3 from this list: ${JSON.stringify(options)}. ` +
+        `Only if none fits well, you may add one new single lowercase word. Return JSON shaped as {"feelings": ["..."]}.`,
+        120,
+      );
+      return json({ feelings: list(out.feelings, 4) });
+    }
+
     if (body.mode === "insights") {
       const { data: dreams, error } = await supabase.from("dreams")
-        .select("dream_date,title,body,mood,lucid,themes,symbols,emotions")
+        .select("dream_date,title,body,mood,feelings,tone,lucid,themes,symbols,emotions")
         .order("dream_date", { ascending: false }).limit(40);
       if (error) throw error;
       if (!dreams || dreams.length < 3) return json({ error: "Log at least three dreams first" }, 400);
 
       const corpus = dreams.map((d) =>
-        `[${d.dream_date}] ${d.title ?? "Untitled"}${d.lucid ? " (lucid)" : ""}${d.mood ? ` | woke feeling: ${d.mood}` : ""}\n${d.body.slice(0, 1500)}`
+        `[${d.dream_date}] ${d.title ?? "Untitled"}${d.lucid ? " (lucid)" : ""}${d.tone != null ? ` | felt ${d.tone}/100 (0 nightmare, 100 beautiful)` : ""}` +
+        `${(d.feelings ?? []).length ? ` | woke feeling: ${d.feelings.join(", ")}` : d.mood ? ` | woke feeling: ${d.mood}` : ""}\n${d.body.slice(0, 1500)}`
       ).join("\n\n---\n\n");
 
       const out = await askClaude(
@@ -93,9 +110,10 @@ Deno.serve(async (req) => {
     if (error) throw error;
     if (!dream) return json({ error: "Dream not found" }, 404);
 
+    const woke = (dream.feelings ?? []).length ? dream.feelings.join(", ") : dream.mood;
     const out = await askClaude(
       TONE,
-      `A dream I wrote down${dream.mood ? ` (I woke feeling ${dream.mood})` : ""}:\n\n${dream.body.slice(0, 8000)}\n\nReturn JSON shaped as:\n` +
+      `A dream I wrote down${woke ? ` (I woke feeling ${woke})` : ""}${dream.tone != null ? ` (it felt ${dream.tone}/100, from 0 nightmare to 100 beautiful)` : ""}${dream.lucid ? " (lucid)" : ""}:\n\n${dream.body.slice(0, 8000)}\n\nReturn JSON shaped as:\n` +
       `{"title": "an evocative title of at most 5 words", "themes": ["2-4 short themes"], "symbols": ["up to 4 notable images or objects"],` +
       ` "emotions": ["1-3 feelings"], "reflection": "2-3 gentle sentences: what stands out, and one question to wonder about"}`,
       700,
