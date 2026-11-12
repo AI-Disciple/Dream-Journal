@@ -5,8 +5,9 @@
 //
 // All database access uses the caller's own JWT, so row level security applies:
 // the function can only ever read or write the signed-in user's rows.
-// Requires the secret GEMINI_API_KEY (optional: GEMINI_FAST_MODELS, GEMINI_HEAVY_MODELS).
+// Requires the secret ANTHROPIC_API_KEY (optional: ANTHROPIC_QUICK_MODEL, ANTHROPIC_DEEP_MODEL).
 import { createClient } from "npm:@supabase/supabase-js@2";
+import Anthropic from "npm:@anthropic-ai/sdk";
 
 // Set the secret ALLOWED_ORIGIN (e.g. https://your-site.netlify.app) to only accept calls from your site.
 const cors = {
@@ -18,53 +19,48 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-// Two tiers of models, each a cascade: try the first, and if it is rate limited (or unavailable)
-// fall through to the next. Confirm exact IDs in Google AI Studio; override with the secrets
-// GEMINI_FAST_MODELS / GEMINI_HEAVY_MODELS (comma separated, best first).
-//   fast  -> quick "system 1" jobs: classifying how the dreamer woke, tagging a single dream
-//   heavy -> reading many dreams at once: the Insights tab
-const csv = (v: string | undefined, fallback: string[]) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : fallback);
+// Two Claude models, both at low effort:
+//   quick -> Haiku 5.5, low effort: classifying how the dreamer woke, tagging a single dream
+//   deep  -> Sonnet 5.5, low effort: reading many dreams at once (the Insights tab, rare and worth the spend)
+// Override with the secrets ANTHROPIC_QUICK_MODEL / ANTHROPIC_DEEP_MODEL.
 const TIERS = {
-  fast: csv(Deno.env.get("GEMINI_FAST_MODELS"), ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]),
-  heavy: csv(Deno.env.get("GEMINI_HEAVY_MODELS"), [
-    "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
-  ]),
-};
+  quick: { model: Deno.env.get("ANTHROPIC_QUICK_MODEL") || "claude-haiku-5-5", effort: "low", headroom: 1024 },
+  deep: { model: Deno.env.get("ANTHROPIC_DEEP_MODEL") || "claude-sonnet-5-5", effort: "low", headroom: 2048 },
+} as const;
 
 // Errors whose message is safe and useful to show the user. Anything else is logged and replaced with a generic message.
 class PublicError extends Error {
   constructor(message: string, public status = 500) { super(message); }
 }
 
-async function askGemini(tier: keyof typeof TIERS, system: string, user: string, maxTokens: number) {
-  const key = Deno.env.get("GEMINI_API_KEY");
-  if (!key) throw new Error("GEMINI_API_KEY is not set");
-  let lastStatus = 0;
-  for (const model of TIERS[tier]) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": key, "content-type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: user }] }],
-        // headroom in case the model spends part of the budget on thinking
-        generationConfig: { maxOutputTokens: maxTokens + 1024, responseMimeType: "application/json" },
-      }),
+let client: Anthropic | null = null;
+async function askClaude(tier: keyof typeof TIERS, system: string, user: string, maxTokens: number) {
+  const { model, effort, headroom } = TIERS[tier];
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!key) throw new Error("ANTHROPIC_API_KEY is not set");
+  client ??= new Anthropic({ apiKey: key }); // the SDK retries 429/5xx twice on its own
+  let msg;
+  try {
+    msg = await (client.messages as any).create({
+      model,
+      // headroom in case the model spends part of the budget on thinking
+      max_tokens: maxTokens + headroom,
+      output_config: { effort },
+      system,
+      messages: [{ role: "user", content: user }],
     });
-    if (!res.ok) {
-      lastStatus = res.status;
-      console.error(`Gemini ${model} -> ${res.status}`, (await res.text()).slice(0, 300));
-      // Rate limited, overloaded, or model ID unknown: try the next model. Anything else is our bug.
-      if ([429, 500, 503, 404].includes(res.status)) continue;
-      throw new Error(`AI request failed (${res.status})`);
-    }
-    const data = await res.json();
-    const text: string = (data.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? "").join("");
-    const start = text.indexOf("{"), end = text.lastIndexOf("}");
-    if (start < 0 || end < 0) { console.error(`Gemini ${model} returned no JSON`); continue; }
-    try { return JSON.parse(text.slice(start, end + 1)); } catch { console.error(`Gemini ${model} returned bad JSON`); }
+  } catch (e: any) {
+    console.error(`Claude ${model} ->`, e?.status, String(e?.message ?? e).slice(0, 300));
+    throw new PublicError(e?.status === 429 ? "AI is rate limited right now, try again shortly" : "AI is unavailable right now", 503);
   }
-  throw new PublicError(lastStatus === 429 ? "AI is rate limited right now, try again shortly" : "AI is unavailable right now", 503);
+  if (msg.stop_reason === "refusal") throw new PublicError("The AI couldn't reflect on this one", 422);
+  const text: string = (msg.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+  const start = text.indexOf("{"), end = text.lastIndexOf("}");
+  if (start < 0 || end < 0) { console.error("Claude returned no JSON"); throw new PublicError("AI is unavailable right now", 503); }
+  try { return JSON.parse(text.slice(start, end + 1)); } catch {
+    console.error("Claude returned bad JSON");
+    throw new PublicError("AI is unavailable right now", 503);
+  }
 }
 
 const list = (v: unknown, max: number) =>
@@ -109,8 +105,8 @@ Deno.serve(async (req) => {
       await spend("feelings");
       const options = list(body.options, 60);
       const tone = Number.isFinite(body.tone) ? Math.max(0, Math.min(100, Math.round(body.tone))) : null;
-      const out = await askGemini(
-        "fast",
+      const out = await askClaude(
+        "quick",
         TONE,
         `A dream I just wrote down${tone != null ? ` (on a scale from 0 = nightmare to 100 = beautiful, it felt like ${tone})` : ""}:\n\n${text}\n\n` +
         `Which feelings did I most likely wake up with? Choose 1-3 from this list: ${JSON.stringify(options)}. ` +
@@ -133,8 +129,8 @@ Deno.serve(async (req) => {
         `${(d.feelings ?? []).length ? ` | woke feeling: ${d.feelings.join(", ")}` : d.mood ? ` | woke feeling: ${d.mood}` : ""}\n${d.body.slice(0, 1500)}`
       ).join("\n\n---\n\n");
 
-      const out = await askGemini(
-        "heavy",
+      const out = await askClaude(
+        "deep",
         TONE,
         `Here are my recent dreams, newest first:\n\n${corpus}\n\nReturn JSON shaped as:\n` +
         `{"overview": "2-3 sentences on what seems to be moving through these dreams",` +
@@ -158,8 +154,8 @@ Deno.serve(async (req) => {
     await spend("dream");
 
     const woke = (dream.feelings ?? []).length ? dream.feelings.join(", ") : dream.mood;
-    const out = await askGemini(
-      "fast",
+    const out = await askClaude(
+      "quick",
       TONE,
       `A dream I wrote down${woke ? ` (I woke feeling ${woke})` : ""}${dream.tone != null ? ` (it felt ${dream.tone}/100, from 0 nightmare to 100 beautiful)` : ""}${dream.lucid ? " (lucid)" : ""}:\n\n${dream.body.slice(0, 8000)}\n\nReturn JSON shaped as:\n` +
       `{"title": "an evocative title of at most 5 words", "themes": ["2-4 short themes"], "symbols": ["up to 4 notable images or objects"],` +
