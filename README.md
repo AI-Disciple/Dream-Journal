@@ -18,25 +18,8 @@ No build step: `index.html`, `styles.css`, `app.js` and `scenes.js` (the drawn s
 The backend is Supabase:
 
 - **Database.** `supabase/migrations/`, applied in order.
-- **AI.** One edge function, `supabase/functions/analyze-dream/`. Claude Haiku picks feelings and tags each dream. Claude Sonnet writes the insights. Change either with the `ANTHROPIC_QUICK_MODEL` and `ANTHROPIC_DEEP_MODEL` secrets.
+- **AI.** One edge function, `supabase/functions/analyze-dream/`. Claude Haiku picks feelings and tags each dream. Claude Sonnet writes the insights.
 
-## Privacy and security
+## Privacy
 
-- Every table has row-level security, and the only rule is that a row belongs to whoever wrote it. Nobody else can read your dreams, including other users of the same Supabase project.
-- The edge function calls the database with your own session, so it follows the same rules. It never uses the service role key.
-- The Anthropic key lives in Supabase secrets, never in the browser.
-- AI calls are limited per person (40 feeling suggestions and 30 dream analyses an hour, 10 insight runs a day) and for the whole app per day.
-- You can turn the AI off, export your journal, or delete your account and every dream from Profile.
-
-## Running it yourself
-
-Serve the folder with any static server, for example `python -m http.server 8000`.
-
-For your own backend: create a Supabase project, run the migrations, turn on anonymous sign-ins (Authentication → Sign In / Providers), then:
-
-```powershell
-supabase functions deploy analyze-dream
-supabase secrets set ANTHROPIC_API_KEY=your-key
-```
-
-Put your project URL and publishable key in `config.js`.
+Your dreams are visible only to you. You can turn the AI off, export your journal, or delete your account and every dream from Profile.
