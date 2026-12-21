@@ -1,29 +1,42 @@
-# Nocturne — Dream Journal
+# Nocturne
 
-A mobile-first dream journal: write the night down, see what returns.
+A dream journal for your phone. Write the dream down when you wake up, and over time see which places, people and feelings keep coming back.
 
-- **Journal** — a hero scene that follows the clock (night skies after dusk, a lake through a window in the morning, riverside cities by day; tap it to see another), tonight's entry, a swipeable strip of past weeks that opens a full calendar, and a timeline of dreams.
-- **New entry** — three steps: how the dream felt (a nightmare-to-beautiful slider with a living orb, plus a lucid toggle), the writing itself, then how you woke, with feelings pre-picked from your words and your own words remembered for next time.
-- **Insights** — recurring themes, emotional weather, and AI-noticed threads across dreams.
-- **Profile** — name, AI on/off, export, sign out, delete account.
+Live at https://nocturne-diary.netlify.app. There's no sign-up: the journal opens straight away and is private to you. Under Profile you can add an email and password to read it on another device.
 
-No build step: `index.html`, `styles.css`, `app.js`. Serve the folder with any static host.
+## What's in it
 
-## Preview mode
+- **Journal.** A scene at the top that changes with the time of day (tap it for another), tonight's entry, a strip of past weeks that opens into a calendar, and your dreams, newest first.
+- **New entry.** Three short steps: how the dream felt, on a slider from nightmare to beautiful, with a switch for lucid dreams. Then the dream itself. Then how you woke up, with a few feelings already picked from what you wrote.
+- **Insights.** Recurring themes, the overall mood of your nights, and threads the AI noticed across several dreams.
+- **Profile.** Your name, saving your account, AI on or off, export, and deleting everything.
 
-With `config.js` left empty the app runs without an account and stores dreams only in the browser.
+## How it's built
 
-## Connect the backend (Supabase)
+No build step: `index.html`, `styles.css`, `app.js` and `scenes.js` (the drawn scenes), plus `config.js` with the Supabase URL and publishable key. If `config.js` is left empty, the app runs in preview mode and keeps dreams only in the browser.
 
-1. Create a Supabase project.
-2. Apply the schema: run the files in `supabase/migrations/` in order in the SQL editor, or `supabase db push`.
-3. Deploy the function: `supabase functions deploy analyze-dream`
-4. Add your key (the only AI step): `supabase secrets set ANTHROPIC_API_KEY=sk-ant-...` (create one at https://console.anthropic.com). Feelings and dream tagging use Claude Haiku 5.5 at low effort; Insights use Claude Sonnet 5.5 at low effort. Override with the `ANTHROPIC_QUICK_MODEL` / `ANTHROPIC_DEEP_MODEL` secrets.
-5. Put the project URL and anon key in `config.js`.
+The backend is Supabase:
 
-## Security model
+- **Database.** `supabase/migrations/`, applied in order.
+- **AI.** One edge function, `supabase/functions/analyze-dream/`. Claude Haiku picks feelings and tags each dream. Claude Sonnet writes the insights. Change either with the `ANTHROPIC_QUICK_MODEL` and `ANTHROPIC_DEEP_MODEL` secrets.
 
-- Every table has row level security enabled and forced; policies allow access only where `auth.uid()` matches the row owner.
-- The `anon` role has no table privileges at all.
-- The edge function talks to the database with the caller's own JWT, so it is bound by the same rules. It never uses the service role key.
-- The Anthropic key lives only in Supabase function secrets, never in the browser.
+## Privacy and security
+
+- Every table has row-level security, and the only rule is that a row belongs to whoever wrote it. Nobody else can read your dreams, including other users of the same Supabase project.
+- The edge function calls the database with your own session, so it follows the same rules. It never uses the service role key.
+- The Anthropic key lives in Supabase secrets, never in the browser.
+- AI calls are limited per person (40 feeling suggestions and 30 dream analyses an hour, 10 insight runs a day) and for the whole app per day.
+- You can turn the AI off, export your journal, or delete your account and every dream from Profile.
+
+## Running it yourself
+
+Serve the folder with any static server, for example `python -m http.server 8000`.
+
+For your own backend: create a Supabase project, run the migrations, turn on anonymous sign-ins (Authentication → Sign In / Providers), then:
+
+```powershell
+supabase functions deploy analyze-dream
+supabase secrets set ANTHROPIC_API_KEY=your-key
+```
+
+Put your project URL and publishable key in `config.js`.

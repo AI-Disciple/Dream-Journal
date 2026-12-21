@@ -272,9 +272,10 @@
       <main class="body">
         <div class="card">
           <label class="field">Name<input id="p-name" maxlength="40" autocomplete="given-name" value="${esc(state.profile.display_name || "")}" placeholder="What should we call you?"></label>
-          ${remote ? `<p class="muted">Signed in as ${esc(state.user.email)}</p>` : `<p class="muted">Preview mode — no account yet.</p>`}
+          ${remote ? "" : `<p class="muted">Preview mode — no account yet.</p>`}
           <button class="btn small soft" data-save-name>Save name</button>
         </div>
+        ${remote ? accountCard() : ""}
         <div class="card">
           <div class="row"><div><b>Gentle reflections</b><span class="muted">Let AI note themes in each dream and threads across them.</span></div>
           <button class="switch" role="switch" aria-checked="${state.profile.ai_enabled}" aria-label="Gentle reflections" data-ai></button></div>
@@ -288,13 +289,24 @@
           <h3>Privacy</h3>
           <p>${remote ? "Your dreams are stored in your private account. Database rules allow only you to read or change them — nobody else, including other signed-in users." : "Your dreams are stored only in this browser."}</p>
           <div class="stack"><button class="btn soft" data-export>Export my journal</button>
-          ${remote ? `<button class="btn soft" data-signout>Sign out</button><button class="btn danger" data-delete-account>Delete account and all dreams</button>` : `<button class="btn danger" data-wipe>Erase everything on this device</button>`}</div>
+          ${remote ? `${state.user.is_anonymous ? "" : `<button class="btn soft" data-signout>Sign out</button>`}<button class="btn danger" data-delete-account>Delete account and all dreams</button>` : `<button class="btn danger" data-wipe>Erase everything on this device</button>`}</div>
         </div>
       </main>`;
   }
 
+  // Anonymous users can turn this device's journal into a normal account (email, then password).
+  function accountCard() {
+    if (!state.user.is_anonymous) return `<div class="card"><h3>Account</h3><p class="muted">Saved as ${esc(state.user.email)}. Sign in with it on any device.</p></div>`;
+    return `<form class="card" id="save-account"><h3>Keep your journal</h3>
+      <p class="muted">Right now Nocturne knows you only on this device. Add an email and password to read your dreams anywhere.</p>
+      <label class="field">Email<input name="email" type="email" required autocomplete="email"></label>
+      <label class="field">Password<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+      <div class="stack"><button class="btn" type="submit">Save my account</button>
+      <button class="btn soft" type="button" data-use-existing>I already have an account</button></div></form>`;
+  }
+
   function render() {
-    if (remote && !state.user) return renderAuth();
+    if (remote && (!state.user || showSignIn)) return renderAuth();
     const view = { journal: journalView, insights: insightsView, profile: profileView }[state.tab]();
     $app.innerHTML = `${view}<nav class="tabs" aria-label="Main">${["journal", "insights", "profile"].map((t) =>
       `<button class="tab" data-tab="${t}" ${state.tab === t ? 'aria-current="page"' : ""}>${icons[t]}${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}</nav>`;
@@ -646,33 +658,51 @@
   }
 
   // ---------- auth ----------
-  let authMode = "in";
+  // Shown only when someone asks to sign in to a saved account, after signing out, or if starting
+  // without an account failed. Everyone else goes straight in as an anonymous user.
+  let showSignIn = false;
+  async function startAnonymous() {
+    const { error } = await sb.auth.signInAnonymously();
+    if (error) renderAuth("Couldn’t open Nocturne without an account right now. Sign in, or try again in a minute.");
+  }
   function renderAuth(msg = "") {
-    const up = authMode === "up";
     $app.innerHTML = `<div class="auth">
       <div class="eyebrow">Nocturne</div><h1>A journal<br>for your <em style="font-style:italic;font-weight:500">nights</em></h1>
       <p class="lede">Write dreams down. Watch what returns.</p><div class="auth-scene">${window.NocturneScenes.svg(window.NocturneScenes.current())}</div>
-      <form class="panel" id="auth-form">
-        ${up ? `<label class="field">Name<input name="name" maxlength="40" autocomplete="given-name"></label>` : ""}
-        <label class="field">Email<input name="email" type="email" required autocomplete="email"></label>
-        <label class="field">Password<input name="password" type="password" required minlength="8" autocomplete="${up ? "new-password" : "current-password"}"></label>
-        <p class="err" role="alert">${esc(msg)}</p>
-        <button class="btn" type="submit">${up ? "Create my journal" : "Sign in"}</button>
-        <p class="switcher">${up ? "Already keeping a journal?" : "New here?"} <button type="button" data-auth-switch>${up ? "Sign in" : "Create an account"}</button></p>
-      </form></div>`;
-    $app.querySelector("[data-auth-switch]").onclick = () => { authMode = up ? "in" : "up"; renderAuth(); };
+      <div class="panel">
+        ${state.user ? `<button class="btn" type="button" data-back>Back to my journal</button>` : `<button class="btn" type="button" data-start>Start without an account</button>`}
+        <form id="auth-form">
+          <p class="muted">Saved your journal with an email? Sign in to get it back.</p>
+          <label class="field">Email<input name="email" type="email" required autocomplete="email"></label>
+          <label class="field">Password<input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
+          <p class="err" role="alert">${esc(msg)}</p>
+          <button class="btn soft" type="submit">Sign in</button>
+        </form></div></div>`;
+    $app.querySelector("[data-start]")?.addEventListener("click", (e) => { e.target.disabled = true; startAnonymous(); });
+    $app.querySelector("[data-back]")?.addEventListener("click", () => { showSignIn = false; render(); });
     $app.querySelector("#auth-form").onsubmit = async (e) => {
       e.preventDefault();
-      const f = new FormData(e.target), btn = e.target.querySelector(".btn");
+      const f = new FormData(e.target), btn = e.target.querySelector("button[type=submit]");
       btn.disabled = true;
-      const creds = { email: f.get("email"), password: f.get("password") };
-      const { data, error } = up
-        ? await sb.auth.signUp({ ...creds, options: { data: { display_name: f.get("name") || null } } })
-        : await sb.auth.signInWithPassword(creds);
-      if (error) return renderAuth(error.message);
-      if (up && !data.session) renderAuth("Check your inbox to confirm your email, then sign in.");
+      const was = showSignIn; showSignIn = false;
+      const { error } = await sb.auth.signInWithPassword({ email: f.get("email"), password: f.get("password") });
+      if (error) { showSignIn = was; renderAuth(error.message === "Invalid login credentials" ? "That email and password don’t match." : error.message); }
     };
   }
+
+  async function saveAccount(form) {
+    const f = new FormData(form), email = String(f.get("email")).trim(), btn = form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    try {
+      const { data, error } = await sb.auth.updateUser({ email });
+      if (error) throw new Error(/already/i.test(error.message) ? "That email already has a Nocturne account. Use “I already have an account” to sign in to it." : error.message);
+      if (data.user?.email !== email) return toast("Check your inbox and confirm your email, then come back to set a password.");
+      const { error: pwError } = await sb.auth.updateUser({ password: f.get("password") });
+      if (pwError) throw pwError;
+      state.user = (await sb.auth.getUser()).data.user; render(); toast("Saved. Sign in with this email on any device.");
+    } catch (err) { toast(err.message); btn.disabled = false; }
+  }
+  $app.addEventListener("submit", (e) => { if (e.target.id === "save-account") { e.preventDefault(); saveAccount(e.target); } });
 
   // ---------- events ----------
   function cycleScene(wrap) {
@@ -706,6 +736,7 @@
         a.download = `dream-journal-${today()}.json`; a.click(); URL.revokeObjectURL(a.href);
       }
       else if ("signout" in ds) await sb.auth.signOut();
+      else if ("useExisting" in ds && confirm("Sign in to your saved account? Dreams written on this device without an account stay here and won’t move over.")) { showSignIn = true; render(); }
       else if ("wipe" in ds && confirm("Erase every dream stored on this device?")) { localStorage.removeItem(LS); state.dreams = []; state.profile = { display_name: "", ai_enabled: true, custom_feelings: [] }; render(); }
       else if ("deleteAccount" in ds && confirm("Delete your account and every dream in it? This can’t be undone.")) {
         const { error } = await sb.rpc("delete_my_account"); if (error) throw error; await sb.auth.signOut();
@@ -722,13 +753,14 @@
     if (!remote) { await store.load(); return render(); }
     sb.auth.onAuthStateChange((_evt, session) => {
       const next = session?.user || null;
-      if (next?.id === state.user?.id) return;
+      if (next?.id === state.user?.id) { state.user = next; return; }
       state.user = next; state.dreams = []; state.insight = null; state.tab = "journal";
       if (!next) return render();
       setTimeout(async () => { try { await store.load(); } catch { toast("Couldn’t load your journal"); } render(); }, 0);
     });
     const { data } = await sb.auth.getSession();
-    if (!data.session) render();
+    if (!data.session) startAnonymous(); // straight in, no sign-up step
+
   }
   boot();
 })();
