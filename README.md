@@ -2,7 +2,7 @@
 
 A dream journal for your phone. Write the dream down when you wake up, and over time see which places, people and feelings keep coming back.
 
-Live at https://nocturne-diary.netlify.app. There's no sign-up: the journal opens straight away and is private to you. Under Profile you can add an email and password to read it on another device.
+Live at https://nocturne-diary.netlify.app. You can create an account with an email, or use it without one. Either way the journal is private to you. If you started without an account, you can add an email and password later under Profile to read it on another device.
 
 ## What's in it
 

@@ -658,35 +658,50 @@
   }
 
   // ---------- auth ----------
-  // Shown only when someone asks to sign in to a saved account, after signing out, or if starting
-  // without an account failed. Everyone else goes straight in as an anonymous user.
-  let showSignIn = false;
+  // First screen for anyone without a session. Nothing is created until they pick an option.
+  // Someone already using Nocturne without an account only gets the sign-in form here (showSignIn).
+  let showSignIn = false, authMode = "choose";
   async function startAnonymous() {
     const { error } = await sb.auth.signInAnonymously();
-    if (error) renderAuth("Couldn’t open Nocturne without an account right now. Sign in, or try again in a minute.");
+    if (error) renderAuth("Couldn’t open Nocturne without an account right now. Create one, or try again in a minute.");
   }
   function renderAuth(msg = "") {
+    const mode = state.user ? "in" : authMode, up = mode === "up";
     $app.innerHTML = `<div class="auth">
       <div class="eyebrow">Nocturne</div><h1>A journal<br>for your <em style="font-style:italic;font-weight:500">nights</em></h1>
       <p class="lede">Write dreams down. Watch what returns.</p><div class="auth-scene">${window.NocturneScenes.svg(window.NocturneScenes.current())}</div>
-      <div class="panel">
-        ${state.user ? `<button class="btn" type="button" data-back>Back to my journal</button>` : `<button class="btn" type="button" data-start>Start without an account</button>`}
-        <form id="auth-form">
-          <p class="muted">Saved your journal with an email? Sign in to get it back.</p>
+      <div class="panel">${mode === "choose" ? `<div class="stack">
+          <button class="btn" type="button" data-mode="up">Create an account</button>
+          <button class="btn soft" type="button" data-start>Use Nocturne without an account</button>
+          <p class="muted">Without an account, your journal only opens in this browser. You can add an email later.</p>
+          <p class="err" role="alert">${esc(msg)}</p></div>
+          <p class="switcher">Already keeping a journal? <button type="button" data-mode="in">Sign in</button></p>`
+        : `<form id="auth-form">
           <label class="field">Email<input name="email" type="email" required autocomplete="email"></label>
-          <label class="field">Password<input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
+          <label class="field">Password<input name="password" type="password" required minlength="8" autocomplete="${up ? "new-password" : "current-password"}"></label>
           <p class="err" role="alert">${esc(msg)}</p>
-          <button class="btn soft" type="submit">Sign in</button>
-        </form></div></div>`;
+          <button class="btn" type="submit">${up ? "Create my journal" : "Sign in"}</button>
+        </form>
+        <p class="switcher">${state.user ? `<button type="button" data-back>Back to my journal</button>` : `<button type="button" data-mode="choose">Back</button>`}</p>`}</div></div>`;
+    $app.querySelectorAll("[data-mode]").forEach((b) => { b.onclick = () => { authMode = b.dataset.mode; renderAuth(); }; });
     $app.querySelector("[data-start]")?.addEventListener("click", (e) => { e.target.disabled = true; startAnonymous(); });
     $app.querySelector("[data-back]")?.addEventListener("click", () => { showSignIn = false; render(); });
-    $app.querySelector("#auth-form").onsubmit = async (e) => {
+    const form = $app.querySelector("#auth-form");
+    if (form) form.onsubmit = async (e) => {
       e.preventDefault();
-      const f = new FormData(e.target), btn = e.target.querySelector("button[type=submit]");
+      const f = new FormData(form), btn = form.querySelector("button[type=submit]");
+      const creds = { email: String(f.get("email")).trim(), password: f.get("password") };
+      const fail = (text) => { renderAuth(text); $app.querySelector("[name=email]").value = creds.email; };
       btn.disabled = true;
+      if (up) {
+        const { data, error } = await sb.auth.signUp(creds);
+        if (error) return fail(/already/i.test(error.message) ? "That email already has an account. Go back and sign in instead." : error.message);
+        if (!data.session) { authMode = "in"; renderAuth("Check your inbox to confirm your email, then sign in."); }
+        return;
+      }
       const was = showSignIn; showSignIn = false;
-      const { error } = await sb.auth.signInWithPassword({ email: f.get("email"), password: f.get("password") });
-      if (error) { showSignIn = was; renderAuth(error.message === "Invalid login credentials" ? "That email and password don’t match." : error.message); }
+      const { error } = await sb.auth.signInWithPassword(creds);
+      if (error) { showSignIn = was; fail(error.message === "Invalid login credentials" ? "That email and password don’t match." : error.message); }
     };
   }
 
@@ -754,13 +769,12 @@
     sb.auth.onAuthStateChange((_evt, session) => {
       const next = session?.user || null;
       if (next?.id === state.user?.id) { state.user = next; return; }
-      state.user = next; state.dreams = []; state.insight = null; state.tab = "journal";
+      state.user = next; state.dreams = []; state.insight = null; state.tab = "journal"; authMode = "choose";
       if (!next) return render();
       setTimeout(async () => { try { await store.load(); } catch { toast("Couldn’t load your journal"); } render(); }, 0);
     });
     const { data } = await sb.auth.getSession();
-    if (!data.session) startAnonymous(); // straight in, no sign-up step
-
+    if (!data.session) render(); // first screen: create an account, start without one, or sign in
   }
   boot();
 })();
